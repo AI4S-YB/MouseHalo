@@ -1,0 +1,31 @@
+name: Windows
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_TOOLCHAIN: 1.85.0
+
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Unit tests and example compilation
+        run: cargo "+$env:RUST_TOOLCHAIN" test --locked --all-targets --target x86_64-pc-windows-msvc
+
+      - name: Release build
+        run: cargo "+$env:RUST_TOOLCHAIN" build --locked --release --target x86_64-pc-windows-msvc

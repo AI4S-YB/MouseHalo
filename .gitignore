@@ -1,0 +1,8 @@
+/target/
+/.cargo-home/
+/dist/
+/artifacts/
+/MouseHalo.exe
+/MouseHalo.ini
+/MouseHalo.ini.*.tmp
+*.pdb

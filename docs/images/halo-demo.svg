@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" role="img" aria-labelledby="title desc">
+  <title id="title">MouseHalo 圆环效果示意 / Halo illustration</title>
+  <desc id="desc">黄色圆环围绕原有鼠标指针。圆环中心透明，点击和拖动穿透到下方应用。This is an illustration, not a desktop screenshot.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#e7ebef" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="420" rx="20" fill="#f5f7fa"/>
+  <g font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+    <text x="40" y="51" fill="#17202d" font-size="24" font-weight="600">更容易看清鼠标位置</text>
+    <text x="40" y="79" fill="#5b6878" font-size="15">A visible ring around your existing pointer</text>
+    <rect x="40" y="108" width="520" height="270" rx="14" fill="#fff" stroke="#dce2e9"/>
+    <path d="M54 108H546A14 14 0 0 1 560 122V148H40V122A14 14 0 0 1 54 108Z" fill="#edf1f6"/>
+    <circle cx="60" cy="128" r="4" fill="#b7c2cf"/>
+    <circle cx="76" cy="128" r="4" fill="#b7c2cf"/>
+    <circle cx="92" cy="128" r="4" fill="#b7c2cf"/>
+    <text x="116" y="134" fill="#5b6878" font-size="13">任意桌面应用 / Your desktop app</text>
+    <rect x="56" y="164" width="488" height="198" rx="5" fill="url(#grid)"/>
+    <rect x="76" y="190" width="130" height="12" rx="6" fill="#d5dde6"/>
+    <rect x="76" y="214" width="205" height="8" rx="4" fill="#e5eaf0"/>
+    <rect x="76" y="234" width="164" height="8" rx="4" fill="#e5eaf0"/>
+    <rect x="234" y="264" width="132" height="52" rx="8" fill="#f0f4f9" stroke="#c7d1dd"/>
+    <text x="300" y="296" fill="#354356" font-size="16" text-anchor="middle">点击 / Click</text>
+    <circle cx="300" cy="254" r="43" fill="none" stroke="#5a4605" stroke-width="9"/>
+    <circle cx="300" cy="254" r="43" fill="none" stroke="#ffdf32" stroke-width="6"/>
+    <path d="M300 254V281L307 274L313 287L320 284L314 272H326Z" fill="#fff" stroke="#263141" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M354 214L598 178" fill="none" stroke="#bd920b" stroke-width="1.5"/>
+    <circle cx="354" cy="214" r="3" fill="#bd920b"/>
+    <text x="620" y="177" fill="#17202d" font-size="20" font-weight="600">黄色圆环</text>
+    <text x="620" y="202" fill="#5b6878" font-size="15">Adjustable size and opacity</text>
+    <path d="M342 283L598 275" fill="none" stroke="#8493a5" stroke-width="1.5"/>
+    <circle cx="342" cy="283" r="3" fill="#8493a5"/>
+    <text x="620" y="274" fill="#17202d" font-size="20" font-weight="600">中心透明，点击可穿透</text>
+    <text x="620" y="299" fill="#5b6878" font-size="15">Clicks and drags reach your app</text>
+    <text x="620" y="365" fill="#7a8797" font-size="12">效果示意 / Illustration · Not to scale</text>
+  </g>
+</svg>
