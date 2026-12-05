@@ -133,9 +133,9 @@ impl Tray {
 
     fn update_tooltip(&mut self) {
         let text = if self.enabled {
-            "MouseHalo · 高亮已显示"
+            "MouseHalo · 高亮已启用"
         } else {
-            "MouseHalo · 高亮已隐藏"
+            "MouseHalo · 高亮已停用"
         };
         let mut tip = [0u16; 128];
         for (destination, value) in tip.iter_mut().take(127).zip(text.encode_utf16()) {

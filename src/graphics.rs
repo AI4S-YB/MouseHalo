@@ -1,4 +1,4 @@
-//! Owns the small native bitmaps used by the halo and tray icon.
+//! Owns the native bitmaps used by the pointer ring, click pulses, and tray icon.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -15,12 +15,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow,
 };
 
-use crate::ring::{render_ring, render_tray_icon};
+use crate::ring::{RingBitmap, render_pulse, render_ring, render_tray_icon};
 
 /// A premultiplied 32-bit bitmap selected into its own memory DC.
 ///
-/// Keep this alive while its DPI is in use; moving the window does not require
-/// creating or uploading another bitmap. The raw handles keep it thread-local.
+/// Cache each frame's pixels while its appearance and DPI are in use. Opacity
+/// changes only the blend operation. The raw handles keep it thread-local.
 pub struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -30,17 +30,41 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// Create a halo, rounded to an even physical diameter. Callers use 48
-    /// logical pixels and 100 percent opacity for the default appearance.
-    pub fn ring(dpi: u32, logical_diameter: u32, opacity_percent: u32) -> Result<Self, String> {
-        let size = ring_diameter(dpi, logical_diameter);
-        let pixels = render_ring(size as u32);
+    /// Build the pointer ring with an even physical diameter and transparent
+    /// center. Logical size is bounded to 24..=96 and opacity to 20..=100.
+    pub fn ring(
+        dpi: u32,
+        logical_diameter: u32,
+        color: u32,
+        opacity_percent: u32,
+    ) -> Result<Self, String> {
+        let diameter = ring_diameter(dpi, logical_diameter);
+        let artwork = render_ring(diameter as u32, color);
+        Self::from_artwork(artwork, source_alpha(opacity_percent))
+    }
+
+    /// Build one cached click-pulse frame. Small initial disks may be 6 logical
+    /// pixels wide and expand to 288; opacity may fade all the way to zero.
+    /// The bitmap has opaque fill; opacity is applied only during composition.
+    pub fn disk(
+        dpi: u32,
+        logical_diameter: u32,
+        color: u32,
+        opacity_percent: u32,
+    ) -> Result<Self, String> {
+        let diameter = disk_diameter(dpi, logical_diameter);
+        let artwork = render_pulse(diameter as u32, color);
+        Self::from_artwork(artwork, pulse_alpha(opacity_percent))
+    }
+
+    fn from_artwork(artwork: RingBitmap, source_alpha: u8) -> Result<Self, String> {
+        let size = artwork.side as i32;
         let mut surface = Self {
             dc: null_mut(),
             bitmap: null_mut(),
             previous_bitmap: null_mut(),
             size,
-            source_alpha: source_alpha(opacity_percent),
+            source_alpha,
         };
 
         // SAFETY: A null source creates a memory DC compatible with the screen.
@@ -50,7 +74,7 @@ impl Surface {
             if surface.dc.is_null() {
                 return Err(last_error("CreateCompatibleDC"));
             }
-            surface.bitmap = create_bitmap(size, &pixels)?;
+            surface.bitmap = create_bitmap(size, &artwork.pixels)?;
             let previous = SelectObject(surface.dc, surface.bitmap);
             if previous.is_null() || previous as isize == -1 {
                 return Err(last_error("SelectObject"));
@@ -64,10 +88,16 @@ impl Surface {
         self.size
     }
 
-    /// Opacity belongs to the blend operation, so the cached DIB stays intact.
-    /// The caller must upload once with show_at() to apply the new blend value.
+    /// Apply the pointer ring's visible opacity range without changing pixels.
+    /// Call show_at() after each change to upload the new blend value.
     pub fn set_opacity(&mut self, opacity_percent: u32) {
         self.source_alpha = source_alpha(opacity_percent);
+    }
+
+    /// Change a cached pulse frame's blend opacity, including fully transparent.
+    /// Call show_at() after each change; no bitmap pixels are regenerated.
+    pub fn set_pulse_opacity(&mut self, opacity_percent: u32) {
+        self.source_alpha = pulse_alpha(opacity_percent);
     }
 
     /// Upload the cached artwork and set its physical top-left screen position.
@@ -127,10 +157,10 @@ impl Drop for Surface {
     }
 }
 
-/// Move an already initialized layered window without reuploading its bitmap.
+/// Move an initialized layered window without uploading its bitmap again.
 pub fn move_to(hwnd: HWND, x: i32, y: i32) -> Result<(), String> {
-    // Move and maintain topmost order in one call. The layered bitmap remains
-    // cached by Windows; SWP_NOACTIVATE preserves the user's current focus.
+    // SAFETY: Win32 validates the window handle. Keeping it topmost and
+    // non-activating preserves pointer highlighting without stealing focus.
     let result = unsafe {
         SetWindowPos(
             hwnd,
@@ -219,16 +249,25 @@ impl Drop for Icon {
 }
 
 fn ring_diameter(dpi: u32, logical_diameter: u32) -> i32 {
-    // Nearest even diameter gives the cursor an exact integer-pixel center.
-    (((logical_diameter.clamp(24, 96) * dpi.clamp(48, 768) + 96) / 192) * 2) as i32
+    disk_diameter(dpi, logical_diameter.clamp(24, 96))
+}
+
+fn disk_diameter(dpi: u32, logical_diameter: u32) -> i32 {
+    // Support pulse expansion to three times the largest 96-pixel pointer ring.
+    // Nearest even diameter keeps every frame centered on an integer pixel.
+    (((logical_diameter.clamp(6, 288) * dpi.clamp(48, 768) + 96) / 192) * 2) as i32
 }
 
 fn source_alpha(opacity_percent: u32) -> u8 {
-    ((opacity_percent.clamp(20, 100) * 255 + 50) / 100) as u8
+    pulse_alpha(opacity_percent.clamp(20, 100))
+}
+
+fn pulse_alpha(opacity_percent: u32) -> u8 {
+    ((opacity_percent.min(100) * 255 + 50) / 100) as u8
 }
 
 fn create_bitmap(size: i32, pixels: &[u32]) -> Result<HBITMAP, String> {
-    if !(1..=1024).contains(&size) || pixels.len() != (size * size) as usize {
+    if !(1..=2304).contains(&size) || pixels.len() != (size * size) as usize {
         return Err("Invalid bitmap dimensions".to_owned());
     }
     let info = BITMAPINFO {
@@ -267,12 +306,16 @@ fn last_error(operation: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ring_diameter, source_alpha};
+    use super::{Surface, disk_diameter, pulse_alpha, ring_diameter, source_alpha};
 
     #[test]
-    fn dpi_scaling_stays_bounded_and_centered() {
+    fn pointer_ring_size_scales_with_dpi_and_keeps_an_integer_center() {
+        assert_eq!(ring_diameter(0, 0), 12);
+        assert_eq!(ring_diameter(u32::MAX, u32::MAX), 768);
+        assert_eq!(ring_diameter(96, 0), 24);
+        assert_eq!(ring_diameter(96, u32::MAX), 96);
         for (dpi, expected) in [
-            (0, 24),
+            (48, 24),
             (96, 48),
             (120, 60),
             (144, 72),
@@ -281,18 +324,6 @@ mod tests {
         ] {
             assert_eq!(ring_diameter(dpi, 48), expected);
         }
-        assert_eq!(ring_diameter(u32::MAX, 48), 384);
-        for dpi in 48..=768 {
-            assert_eq!(ring_diameter(dpi, 48) % 2, 0);
-        }
-    }
-
-    #[test]
-    fn configurable_size_is_bounded_without_shifting_the_center() {
-        assert_eq!(ring_diameter(0, 0), 12);
-        assert_eq!(ring_diameter(u32::MAX, u32::MAX), 768);
-        assert_eq!(ring_diameter(96, 0), 24);
-        assert_eq!(ring_diameter(96, u32::MAX), 96);
         for dpi in [48, 96, 120, 144, 147, 192, 240, 768] {
             for logical in 24..=96 {
                 let physical = ring_diameter(dpi, logical);
@@ -305,11 +336,83 @@ mod tests {
     }
 
     #[test]
-    fn opacity_has_a_visible_minimum_and_preserves_full_strength() {
-        assert_eq!(source_alpha(0), 51);
-        assert_eq!(source_alpha(20), 51);
-        assert_eq!(source_alpha(50), 128);
-        assert_eq!(source_alpha(100), 255);
-        assert_eq!(source_alpha(u32::MAX), 255);
+    fn pointer_ring_opacity_keeps_a_visible_minimum_without_changing_geometry() {
+        let mut surface = Surface {
+            dc: std::ptr::null_mut(),
+            bitmap: std::ptr::null_mut(),
+            previous_bitmap: std::ptr::null_mut(),
+            size: 48,
+            source_alpha: 255,
+        };
+        for (opacity, alpha) in [(0, 51), (20, 51), (50, 128), (100, 255), (u32::MAX, 255)] {
+            assert_eq!(source_alpha(opacity), alpha);
+            surface.set_opacity(opacity);
+            assert_eq!(surface.source_alpha, alpha);
+            assert_eq!(surface.size(), 48);
+        }
+    }
+
+    #[test]
+    fn click_pulse_frames_can_start_small_and_fade_to_zero() {
+        assert_eq!(disk_diameter(96, 6), 6);
+        assert_eq!(disk_diameter(0, 0), 4);
+        assert_eq!(disk_diameter(u32::MAX, u32::MAX), 2304);
+        for dpi in [48, 96, 120, 144, 147, 192, 768] {
+            for logical in 6..=288 {
+                let physical = disk_diameter(dpi, logical);
+                let exact = f64::from(logical) * f64::from(dpi) / 96.0;
+                assert_eq!(physical % 2, 0);
+                assert!((4..=2304).contains(&physical));
+                assert!((f64::from(physical) - exact).abs() <= 1.0);
+            }
+        }
+        assert_eq!(pulse_alpha(0), 0);
+        assert_eq!(pulse_alpha(1), 3);
+        assert_eq!(pulse_alpha(9), 23);
+        assert_eq!(pulse_alpha(45), 115);
+        assert_eq!(pulse_alpha(100), 255);
+        assert_eq!(pulse_alpha(u32::MAX), 255);
+    }
+
+    #[test]
+    fn final_pulse_keeps_three_times_the_ring_size_at_the_largest_dpi() {
+        for (logical, dpi, expected_ring, expected_pulse) in
+            [(24, 96, 24, 72), (48, 144, 72, 216), (96, 768, 768, 2304)]
+        {
+            let settings = crate::settings::Settings {
+                diameter: logical,
+                ..Default::default()
+            };
+            let ring = ring_diameter(dpi, settings.diameter);
+            let pulse = disk_diameter(dpi, settings.pulse_diameter());
+            assert_eq!(ring, expected_ring);
+            assert_eq!(pulse, expected_pulse);
+            assert_eq!(pulse, ring * 3);
+        }
+    }
+
+    #[test]
+    fn cached_pulse_opacity_can_fade_out_and_be_reused_by_another_click() {
+        // No native resources are needed to exercise the independent blend
+        // value; null handles make this surface's teardown a no-op.
+        let mut surface = Surface {
+            dc: std::ptr::null_mut(),
+            bitmap: std::ptr::null_mut(),
+            previous_bitmap: std::ptr::null_mut(),
+            size: 48,
+            source_alpha: 255,
+        };
+        for (opacity, alpha) in [
+            (45, 115),
+            (9, 23),
+            (1, 3),
+            (0, 0),
+            (45, 115),
+            (u32::MAX, 255),
+        ] {
+            surface.set_pulse_opacity(opacity);
+            assert_eq!(surface.source_alpha, alpha);
+            assert_eq!(surface.size(), 48);
+        }
     }
 }

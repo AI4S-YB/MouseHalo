@@ -12,6 +12,10 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 pub struct Settings {
     pub diameter: u32,
     pub opacity: u32,
+    /// An RGB color, encoded as 0xRRGGBB.
+    pub color: u32,
+    pub ring_enabled: bool,
+    pub click_enabled: bool,
 }
 
 impl Default for Settings {
@@ -19,6 +23,9 @@ impl Default for Settings {
         Self {
             diameter: 48,
             opacity: 100,
+            color: 0xFFD84D,
+            ring_enabled: true,
+            click_enabled: true,
         }
     }
 }
@@ -51,18 +58,50 @@ impl Settings {
                         settings.opacity = value;
                     }
                 }
+                "color" => {
+                    let value = value.trim();
+                    if let Some(digits) = value.strip_prefix('#') {
+                        if digits.len() == 6
+                            && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
+                        {
+                            settings.color = u32::from_str_radix(digits, 16).unwrap();
+                        }
+                    }
+                }
+                "ring_enabled" => {
+                    if let Ok(enabled) = value.trim().parse::<bool>() {
+                        settings.ring_enabled = enabled;
+                    }
+                }
+                "click_enabled" => {
+                    if let Ok(enabled) = value.trim().parse::<bool>() {
+                        settings.click_enabled = enabled;
+                    }
+                }
                 _ => {}
             }
         }
         settings
     }
 
-    /// Only appearance is persisted. Directly constructed values are bounded too.
+    /// The final pulse diameter is three times the configured ring diameter.
+    pub fn pulse_diameter(self) -> u32 {
+        self.diameter.clamp(24, 96) * 3
+    }
+
+    pub fn any_enabled(self) -> bool {
+        self.ring_enabled || self.click_enabled
+    }
+
+    /// Appearance and independent effect preferences are persisted.
     pub fn serialize(&self) -> String {
         format!(
-            "diameter={}\nopacity={}\n",
+            "diameter={}\nopacity={}\ncolor=#{:06X}\nring_enabled={}\nclick_enabled={}\n",
             self.diameter.clamp(24, 96),
-            self.opacity.clamp(20, 100)
+            self.opacity.clamp(20, 100),
+            self.color & 0xFFFFFF,
+            self.ring_enabled,
+            self.click_enabled
         )
     }
 
@@ -168,6 +207,7 @@ mod tests {
             Settings {
                 diameter: 24,
                 opacity: 100,
+                ..Settings::default()
             }
         );
         assert_eq!(
@@ -175,6 +215,7 @@ mod tests {
             Settings {
                 diameter: 96,
                 opacity: 20,
+                ..Settings::default()
             }
         );
     }
@@ -189,6 +230,7 @@ mod tests {
             Settings {
                 diameter: 96,
                 opacity: 100,
+                ..Settings::default()
             }
         );
     }
@@ -198,20 +240,101 @@ mod tests {
         let text = Settings {
             diameter: u32::MAX,
             opacity: 0,
+            ..Settings::default()
         }
         .serialize();
-        assert_eq!(text, "diameter=96\nopacity=20\n");
+        assert_eq!(
+            text,
+            "diameter=96\nopacity=20\ncolor=#FFD84D\nring_enabled=true\nclick_enabled=true\n"
+        );
         assert_eq!(
             Settings::parse(&text),
             Settings {
                 diameter: 96,
                 opacity: 20,
+                ..Settings::default()
             }
         );
         let settings = Settings {
             diameter: 60,
             opacity: 65,
+            color: 0x60A5FA,
+            ring_enabled: false,
+            click_enabled: true,
         };
         assert_eq!(Settings::parse(&settings.serialize()), settings);
+    }
+
+    #[test]
+    fn old_ini_preserves_color_size_and_opacity_but_ignores_retired_glow_fields() {
+        let settings = Settings::parse("diameter=72\nopacity=65\n");
+        assert_eq!(
+            settings,
+            Settings {
+                diameter: 72,
+                opacity: 65,
+                ..Settings::default()
+            }
+        );
+        assert_eq!(
+            Settings::parse("diameter=72\nopacity=65\nstyle=glow\nglow_strength=100\n"),
+            settings
+        );
+    }
+
+    #[test]
+    fn invalid_new_fields_keep_defaults_and_valid_duplicates_win() {
+        assert_eq!(
+            Settings::parse(
+                "color=blue\ncolor=#12345\ncolor=#12345G\nstyle=neon\nglow_strength=no\n"
+            ),
+            Settings::default()
+        );
+        let settings = Settings::parse(
+            "color=#60a5fa\nstyle=glow\nglow_strength=99999999999999999999\ncolor=#bad\nstyle=unknown\n",
+        );
+        assert_eq!(settings.color, 0x60A5FA);
+    }
+
+    #[test]
+    fn independent_effect_preferences_round_trip_and_old_ini_enables_both() {
+        let original = Settings::parse("diameter=63\nopacity=65\ncolor=#FF8000\n");
+        assert!(original.ring_enabled && original.click_enabled);
+        for ring_enabled in [false, true] {
+            for click_enabled in [false, true] {
+                let settings = Settings {
+                    ring_enabled,
+                    click_enabled,
+                    ..original
+                };
+                assert_eq!(Settings::parse(&settings.serialize()), settings);
+                assert_eq!(settings.any_enabled(), ring_enabled || click_enabled);
+            }
+        }
+        let settings = Settings::parse(
+            "ring_enabled=false\nring_enabled=bad\nclick_enabled=false\nclick_enabled=1\n",
+        );
+        assert!(!settings.ring_enabled && !settings.click_enabled);
+    }
+
+    #[test]
+    fn pulse_maximum_is_three_times_ring_size() {
+        for (diameter, expected) in [
+            (0, 72),
+            (24, 72),
+            (48, 144),
+            (63, 189),
+            (96, 288),
+            (u32::MAX, 288),
+        ] {
+            assert_eq!(
+                Settings {
+                    diameter,
+                    ..Settings::default()
+                }
+                .pulse_diameter(),
+                expected
+            );
+        }
     }
 }
